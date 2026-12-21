@@ -1,0 +1,13 @@
+# Arduino derleme çıktıları
+/build/
+*.bin
+*.elf
+*.map
+
+# Kayıt ve yerel dosyalar
+*.zip
+*.csv
+
+# İşletim sistemi
+Thumbs.db
+.DS_Store
