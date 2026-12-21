@@ -122,8 +122,9 @@ volatile uint32_t frameCount = 0;
 volatile bool networksPending = false;  // Ağ listesi istemcilere gönderilecek
 
 struct SeenClient {
-  uint32_t hash;  // Cihaz adresinin kendisi değil, her açılışta değişen tuzla özeti
+  uint32_t hash;    // Cihaz adresinin kendisi değil, her açılışta değişen tuzla özeti
   uint32_t lastSeen;
+  uint8_t oui[3];   // Adresin ilk 3 baytı = üretici öneki (cihaz kimliği değil)
 };
 
 struct FoundNetwork {
@@ -429,6 +430,7 @@ void countClient(FoundNetwork& n, const uint8_t* address, uint32_t now) {
   for (int i = 0; i < MAX_CLIENTS; i++) {
     if (n.clients[i].hash == hash) {
       n.clients[i].lastSeen = now;
+      memcpy(n.clients[i].oui, address, 3);
       return;
     }
     if (n.clients[i].hash == 0) {
@@ -437,7 +439,34 @@ void countClient(FoundNetwork& n, const uint8_t* address, uint32_t now) {
     }
     if (n.clients[i].lastSeen < n.clients[oldest].lastSeen) oldest = i;
   }
-  n.clients[oldest] = { hash, now };
+  n.clients[oldest].hash = hash;
+  n.clients[oldest].lastSeen = now;
+  memcpy(n.clients[oldest].oui, address, 3);
+}
+
+// Aktif cihazları üretici önekine (OUI) göre JSON'a yazar. Rastgele MAC'ler (yerel
+// yönetimli bit) gerçek üretici göstermez, "rand" altında ayrı sayılır.
+void addVendors(const FoundNetwork& n, JsonObject obj) {
+  uint8_t ouis[MAX_CLIENTS][3];
+  int counts[MAX_CLIENTS], distinct = 0, randomized = 0;
+  uint32_t now = millis();
+  for (int i = 0; i < MAX_CLIENTS; i++) {
+    if (n.clients[i].hash == 0 || (int32_t)(now - n.clients[i].lastSeen) >= (int32_t)CLIENT_TIMEOUT_MS) continue;
+    if (n.clients[i].oui[0] & 0x02) { randomized++; continue; }
+    int slot = 0;
+    while (slot < distinct && memcmp(ouis[slot], n.clients[i].oui, 3) != 0) slot++;
+    if (slot == distinct) { memcpy(ouis[distinct], n.clients[i].oui, 3); counts[distinct++] = 1; }
+    else counts[slot]++;
+  }
+  JsonArray list = obj["vendors"].to<JsonArray>();
+  for (int i = 0; i < distinct; i++) {
+    char hex[7];
+    snprintf(hex, sizeof(hex), "%02x%02x%02x", ouis[i][0], ouis[i][1], ouis[i][2]);
+    JsonArray e = list.add<JsonArray>();
+    e.add(hex);
+    e.add(counts[i]);
+  }
+  if (randomized) obj["rand"] = randomized;
 }
 
 int activeClients(const FoundNetwork& n) {
@@ -669,6 +698,7 @@ void sendNetworks() {
     n["beacons"] = roundf(perSecond(networks[i].beacons, networks[i].channel) * 10) / 10;
     n["total"] = networks[i].totalPackets;
     n["clients"] = activeClients(networks[i]);
+    addVendors(networks[i], n);
   }
   ws.textAll(buffer, serializeJson(doc, buffer, sizeof(buffer)));
 }

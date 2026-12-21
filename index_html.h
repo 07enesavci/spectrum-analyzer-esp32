@@ -265,6 +265,42 @@ const spectrumCsv = rows => ['zaman;' + Array.from({length:NUM_CH}, (_, i) => 24
   ...rows.map(r => csvTime(r.t) + ';' + r.d.join(';'))].join('\r\n') + '\r\n';
 const networkCsv = rows => ['zaman;ag;kanal;sinyal_dbm;trafik_paket_sn;beacon_sn;cihaz',
   ...rows.map(r => [csvTime(r.t), csvText(r.ssid), r.ch, r.rssi, csvNum(r.pps), csvNum(r.beacons), r.clients].join(';'))].join('\r\n') + '\r\n';
+
+// MAC önekinden (OUI) üretici. Tam liste değildir; yaygın üreticiler tanınır,
+// gerisi hex olarak gösterilir. Modern telefonlar rastgele MAC kullandığından
+// genelde "rastgele" çıkar — bu beklenen durumdur.
+const OUI = {
+  "240ac4":"Espressif","a4cf12":"Espressif","30aea4":"Espressif","7c9ebd":"Espressif","b4e62d":"Espressif",
+  "8caab5":"Espressif","246f28":"Espressif","3c71bf":"Espressif","84f3eb":"Espressif","2c3ae8":"Espressif",
+  "ecfabc":"Espressif","e868e7":"Espressif","d8bfc0":"Espressif","f4cfa2":"Espressif",
+  "b827eb":"Raspberry Pi","dca632":"Raspberry Pi","e45f01":"Raspberry Pi","28cdc1":"Raspberry Pi","d83add":"Raspberry Pi",
+  "3c0630":"Apple","001cb3":"Apple","a8667f":"Apple","f01898":"Apple","8c8590":"Apple","dca904":"Apple","68a86d":"Apple",
+  "90b0ed":"Apple","bc926b":"Apple","f0dbf8":"Apple","7cd1c3":"Apple","907240":"Apple","00176f":"Apple","ac87a3":"Apple",
+  "e0accb":"Apple","6c4008":"Apple","04d3cf":"Apple","b8c75d":"Apple","1c9148":"Apple","f0766f":"Apple",
+  "0012fb":"Samsung","3423ba":"Samsung","5c0a5b":"Samsung","781fdb":"Samsung","8c7712":"Samsung","bc8556":"Samsung",
+  "e8508b":"Samsung","002119":"Samsung","c0bdd1":"Samsung","ece09b":"Samsung","d0176a":"Samsung","1c62b8":"Samsung",
+  "286c07":"Xiaomi","640980":"Xiaomi","508f4c":"Xiaomi","7811dc":"Xiaomi","f8a45f":"Xiaomi","009ec8":"Xiaomi",
+  "fc64ba":"Xiaomi","3480b3":"Xiaomi","a4506b":"Xiaomi",
+  "00e0fc":"Huawei","4846fb":"Huawei","70723c":"Huawei","80fb06":"Huawei","bc7670":"Huawei","ac853d":"Huawei","e8088b":"Huawei",
+  "001b21":"Intel","34415d":"Intel","7cb27d":"Intel","a0a8cd":"Intel","3ca9f4":"Intel","e4a471":"Intel","9cb6d0":"Intel",
+  "50c7bf":"TP-Link","60e327":"TP-Link","a42bb0":"TP-Link","f4f26d":"TP-Link","1c61b4":"TP-Link","9c5322":"TP-Link",
+  "3c5ab4":"Google","f4f5d8":"Google","1cf29a":"Google","d4f547":"Google",
+  "44650d":"Amazon","6837e9":"Amazon","fca183":"Amazon","74c246":"Amazon","0c47c9":"Amazon",
+  "0013a9":"Sony","fc0fe6":"Sony","001c62":"LG","10683f":"LG","c49a02":"LG",
+  "0017fa":"Microsoft","281878":"Microsoft","7c1e52":"Microsoft","001422":"Dell","180373":"Dell","b8ca3a":"Dell",
+  "001f33":"Netgear","204e7f":"Netgear","000c43":"Ralink/Realtek","00e04c":"Realtek"
+};
+// vendors: [[ouiHex, adet], ...], rand: rastgele MAC sayısı. Kısa özet döndürür.
+function vendorSummary(vendors, rand) {
+  const byName = new Map();
+  for (const [oui, n] of (vendors || [])) {
+    const name = OUI[oui] || oui.replace(/(..)(..)(..)/, '$1:$2:$3');
+    byName.set(name, (byName.get(name) || 0) + n);
+  }
+  const parts = [...byName].sort((a, b) => b[1] - a[1]).map(([name, n]) => n + ' ' + name);
+  if (rand) parts.push(rand + ' rastgele MAC');
+  return parts.join(' · ');
+}
 // </analysis>
 
 const $ = id => document.getElementById(id);
@@ -456,14 +492,14 @@ function renderNetworks() {
     netRows = networks.map(n => {
       const tr = document.createElement('tr'), name = tr.insertCell();
       name.className = 'name';
-      const title = document.createElement('div'), sub = document.createElement('div');
+      const title = document.createElement('div'), sub = document.createElement('div'), vend = document.createElement('div');
       const track = document.createElement('div'), fill = document.createElement('div');
       title.textContent = n.ssid || '(gizli ağ)';
-      sub.className = 'note'; track.className = 'track'; fill.className = 'fill';
+      sub.className = 'note'; vend.className = 'note'; track.className = 'track'; fill.className = 'fill';
       track.append(fill);
-      name.append(title, sub, track);
+      name.append(title, sub, vend, track);
       const cells = [0, 1, 2].map(() => { const td = tr.insertCell(); td.className = 'num'; return td; });
-      return { tr, sub, fill, cells };
+      return { tr, sub, vend, fill, cells };
     });
     if (netRows.length) $('nets').replaceChildren(...netRows.map(r => r.tr));
     else $('nets').innerHTML = '<tr><td colspan="4" class="note">Ağ bulunamadı</td></tr>';
@@ -473,6 +509,7 @@ function renderNetworks() {
   networks.forEach((n, i) => {
     const r = netRows[i];
     r.sub.textContent = 'kanal ' + n.ch + ' · ' + n.rssi + ' dBm';
+    r.vend.textContent = vendorSummary(n.vendors, n.rand);
     r.fill.style.width = n.pps/max*100 + '%';
     r.cells[0].textContent = num(n.pps);
     r.cells[1].textContent = n.clients >= 24 ? '24+' : n.clients;

@@ -7,7 +7,7 @@ ESP32 + 4x nRF24L01+ PA+LNA ile 2.4GHz bandını tarayan, sonuçları WiFi üzer
 ## Özellikler
 
 - Canlı spektrum grafiği (bar / çizgi), zaman içinde akan ısı haritası, tepe tutma.
-- nRF24 ile bant doluluğu; ESP32'nin kendi WiFi alıcısıyla çevredeki ağların adı, kanalı, trafiği ve cihaz sayısı.
+- nRF24 ile bant doluluğu; ESP32'nin kendi WiFi alıcısıyla çevredeki ağların adı, kanalı, trafiği, cihaz sayısı ve **cihaz üreticisi** (MAC öneki).
 - **Kanal puanı:** doluluk, trafik ve ağ gücünü birleştirip 1/6/11 arasından en iyi kanalı önerir.
 - **Sinyal kaynağı tahmini:** WiFi, Bluetooth, Bluetooth LE, mikrodalga/bilinmeyen geniş bant.
 - **Kayıt + CSV indirme** (spektrum ve ağ trafiği), Türkçe Excel uyumlu.
@@ -17,7 +17,7 @@ ESP32 + 4x nRF24L01+ PA+LNA ile 2.4GHz bandını tarayan, sonuçları WiFi üzer
 
 ## Sorumlu kullanım
 
-Bu cihaz **yalnızca dinler** (`setPALevel(RF24_PA_MIN)`, promiscuous RX); 2.4GHz'de hiçbir sinyal yaymaz, paket göndermez. Yakalanan WiFi paketlerinin yalnızca başlık alanları (BSSID, uzunluk, tür) okunur; içerik ve cihaz adresleri saklanmaz, cihaz sayısı için adresin her açılışta değişen tuzlu özeti kullanılır. Ağ engelleme / deauth gibi saldırı işlevi **bilinçli olarak yoktur ve eklenmeyecektir.** Başkasının ağına ait trafiği kaydetmek veya engellemek hukuka aykırıdır.
+Bu cihaz **yalnızca dinler** (`setPALevel(RF24_PA_MIN)`, promiscuous RX); 2.4GHz'de hiçbir sinyal yaymaz, paket göndermez. Yakalanan WiFi paketlerinin yalnızca başlık alanları (BSSID, uzunluk, tür) okunur; içerik ve tam cihaz adresleri saklanmaz. Cihaz sayısı için adresin her açılışta değişen tuzlu özeti, üretici tahmini için yalnızca ilk 3 baytı (OUI, üretici öneki) RAM'de tutulur; OUI milyonlarca cihazın paylaştığı bir önektir, kişiyi tanımlamaz. Ağ engelleme / deauth gibi saldırı işlevi **bilinçli olarak yoktur ve eklenmeyecektir.** Başkasının ağına ait trafiği kaydetmek veya engellemek hukuka aykırıdır.
 
 ## Dosyalar
 
@@ -84,7 +84,7 @@ arduino-cli upload --fqbn esp32:esp32:esp32 --port COM3 "%USERPROFILE%\Documents
 `arduino-cli` PATH'te yoksa Arduino IDE içindeki kopya kullanılabilir:
 `%LOCALAPPDATA%\Programs\Arduino IDE\resources\app\lib\backend\resources\arduino-cli.exe`
 
-Son derleme: flash %88 (1153688 / 1310720 byte), RAM %20.
+Son derleme: flash %88 (1157256 / 1310720 byte), RAM %20.
 
 Port için `arduino-cli board list` kullan. Bu bilgisayarda CP2102 sürücüsü kuruldu, cihaz COM3.
 
@@ -97,7 +97,7 @@ Port için `arduino-cli board list` kullan. Bu bilgisayarda CP2102 sürücüsü 
 5. **Web:** `/` arayüzü, `/chart.js` gömülü Chart.js'i verir. Tarayıcı `/ws` üzerinden şu JSON'u alır:
    `{"scanning":true,"rate":6.6,"apChannel":1,"modules":[1,2,1,1],"spectrum":[...126 değer...]}`
    (`modules`: 0 = SPI yanıtı yok, 1 = çalışıyor, 2 = sağır)
-6. **Ağ trafiği (`onPacket`, `updateNetworks`):** ESP32'nin kendi WiFi alıcısı monitor (promiscuous) modda çevredeki paketleri dinler ve her paketi BSSID'sine göre bir ağa yazar. Başka kanallara 120 ms'lik pasif taramalarla gidip döner, böylece bağlı telefon kopmaz. Tarayıcıya `{"networks":[{"ssid":"...","ch":1,"rssi":-50,"pps":85.2,"beacons":9.8,"total":1200,"clients":2}]}` olarak gider. Paket içeriği saklanmaz. Cihaz sayısı için adresin kendisi değil, her açılışta değişen tuzlu özeti RAM'de tutulur.
+6. **Ağ trafiği (`onPacket`, `updateNetworks`):** ESP32'nin kendi WiFi alıcısı monitor (promiscuous) modda çevredeki paketleri dinler ve her paketi BSSID'sine göre bir ağa yazar. Başka kanallara 120 ms'lik pasif taramalarla gidip döner, böylece bağlı telefon kopmaz. Tarayıcıya `{"networks":[{"ssid":"...","ch":1,"rssi":-50,"pps":85.2,"beacons":9.8,"total":1200,"clients":2,"vendors":[["240ac4",1]],"rand":1}]}` olarak gider (`vendors`: `[[OUI_hex, adet], ...]`, `rand`: rastgele MAC sayısı). Paket içeriği saklanmaz. Cihaz sayısı için adresin kendisi değil, her açılışta değişen tuzlu özeti; üretici için yalnızca ilk 3 bayt (OUI) RAM'de tutulur.
 7. **24 saatlik geçmiş (`recordHistory`):** 13 WiFi kanalının doluluğu 15 dakikalık ortalamalarla kartta tutulur (96 kayıt) ve flash'a (NVS) yazılır. ESP32'nin saati yoktur; sayfa açılınca tarayıcı `T<unix zamanı>` mesajıyla saati gönderir. O ana kadarki kayıtlar gerçek zamana taşınır. Sayfa `/history` adresinden okur.
 8. **Sağlık kontrolü:** 2 saniyede bir. Kopan modülün kanalları diğerlerine dağıtılır, geri gelen modül yeniden ayarlanır.
 
@@ -112,7 +112,7 @@ Port için `arduino-cli board list` kullan. Bu bilgisayarda CP2102 sürücüsü 
 ### Arayüz
 
 - Bar / Çizgi görünümü, zaman içinde doluluk (ısı haritası), Tepe tut, Durdur (sadece görüntüyü dondurur).
-- Ağ trafiği: çevredeki ağların adı, kanalı, sinyal gücü (dBm), saniyedeki trafik ve beacon paketi. Grafikteki bantlar da ağ adıyla etiketlenir.
+- Ağ trafiği: çevredeki ağların adı, kanalı, sinyal gücü (dBm), saniyedeki trafik, cihaz sayısı ve cihaz üreticisi. Grafikteki bantlar da ağ adıyla etiketlenir.
 - Kanal puanı ve 1/6/11 arasından kanal önerisi. "Benim ağım" seçilirse kendi trafiğin puanı düşürmez.
 - Sinyal kaynağı tahmini: WiFi, Bluetooth, Bluetooth LE, mikrodalga/bilinmeyen geniş bant.
 - Kayıt ve CSV indirme (spektrum: saniyede bir satır; ağ trafiği: 2 saniyede bir). En fazla 4 saat.
@@ -191,6 +191,7 @@ Tarama diğer üç modülle bandın tamamını kapsar. Arızayı bulmak için:
 - Gösterilen değer doluluk oranıdır, sinyal gücü (dBm) değildir. nRF24 sadece "eşik üstü / altı" bilgisi verir.
 - CSV ayracı `;`, ondalık işareti `,` (Türkçe Excel). Python: `pandas.read_csv(dosya, sep=";", decimal=",")`.
 - 24 saatlik kayıtta, kart kapanırsa o anki 15 dakikalık dilim kaybolur. Kart kapalıyken geçen süre gri görünür. Kart açıldıktan sonra sayfa hiç açılmazsa saat bilinmez ve o açılışın kayıtları flash'a yazılmaz.
+- Cihaz üreticisi, MAC adresinin ilk 3 baytından (OUI) tahmin edilir. Arayüzdeki üretici tablosu yaygın markaları tanır, gerisini OUI (hex) olarak gösterir. Modern telefonlar WiFi taramasında **rastgele (yerel yönetimli) MAC** kullandığından çoğu telefon "rastgele MAC" olarak görünür; bu beklenen davranıştır. Tanınan üretici, cihazdaki WiFi yongasının üreticisidir; telefonun markasıyla aynı olmayabilir.
 - 2501–2518 MHz'de çalışan üç modül de zayıf bir sinyal görür (~%1). WiFi ve Bluetooth bandının dışındadır, puana ve kaynak tahminine katılmaz. Sebebi kesinleşmedi; kartın kendi yayınının nRF24 alıcılarındaki yan etkisi olabilir.
 - Doluluk ağa değil kanala aittir. Aynı kanaldaki ağlar, Bluetooth ve mikrodalga gibi kaynaklar birlikte ölçülür.
 - Ağ trafiği paketlerin tam adedi değil, ağları karşılaştırmak için bir göstergedir. Tek antenli ESP32, MIMO ve WiFi 6 veri paketlerini çözemez; bunların eski hızlarda giden izin/onay paketlerini (RTS, CTS, ACK, Block Ack) sayar.

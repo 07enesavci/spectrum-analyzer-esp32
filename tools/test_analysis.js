@@ -4,7 +4,7 @@ const fs = require('fs'), path = require('path'), assert = require('assert');
 const page = fs.readFileSync(path.join(__dirname, '..', 'index_html.h'), 'utf8');
 const block = page.slice(page.indexOf('// <analysis>'), page.indexOf('// </analysis>'));
 const A = new Function('const NUM_CH = 126;' + block +
-  ';return { classify, scoreChannels, occupancyOf, pickChannel, spectrumCsv, networkCsv, csvText };')();
+  ';return { classify, scoreChannels, occupancyOf, pickChannel, spectrumCsv, networkCsv, csvText, vendorSummary, OUI };')();
 const spectra = JSON.parse(fs.readFileSync(path.join(__dirname, 'test_spectra.json'), 'utf8'));
 
 const networks = [
@@ -59,6 +59,21 @@ const tests = {
     assert.equal(A.pickChannel(s(50, 90, 70), 0).ch, 6);
     assert.equal(A.pickChannel(s(50, 90, 94), 6).ch, 6);
     assert.equal(A.pickChannel(s(50, 90, 95), 6).ch, 11);
+  },
+  'üretici: bilinen OUI isme çevrilir, bilinmeyen hex kalır'() {
+    assert.equal(A.vendorSummary([['240ac4', 2]], 0), '2 Espressif');
+    assert.equal(A.vendorSummary([['abcdef', 1]], 0), '1 ab:cd:ef');
+  },
+  'üretici: aynı üreticinin farklı önekleri toplanır, çok olan önce'() {
+    assert.equal(A.vendorSummary([['3c0630', 1], ['001cb3', 2], ['240ac4', 1]], 0), '3 Apple · 1 Espressif');
+  },
+  'üretici: rastgele MAC ayrı sayılır, boşsa boş metin'() {
+    assert.equal(A.vendorSummary([['240ac4', 1]], 3), '1 Espressif · 3 rastgele MAC');
+    assert.equal(A.vendorSummary([], 0), '');
+    assert.equal(A.vendorSummary(undefined, 0), '');
+  },
+  'üretici: OUI tablosunda bozuk giriş yok'() {
+    for (const [k, v] of Object.entries(A.OUI)) { assert.ok(/^[0-9a-f]{6}$/.test(k), 'oui ' + k); assert.ok(v.length > 0, 'bos ' + k); }
   },
   'CSV: formül ve tırnak içeren ağ adı zararsız'() {
     assert.equal(A.csvText('=1+1'), '"\'=1+1"');
