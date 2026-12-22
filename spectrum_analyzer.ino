@@ -1305,7 +1305,7 @@ void setup() {
 
   mainTask = xTaskGetCurrentTaskHandle();
   xTaskCreatePinnedToCore(scanTask, "scan", 4096, NULL, 1, NULL, 1);
-  Serial.println("Tarama başladı. Seri komutlar: s = anlık spektrum (JSON), d = modülleri karşılaştır, p = ağ trafiği, m = tarama modu (kapsama/çeşitleme)");
+  Serial.println("Tarama başladı. Seri komutlar: s = anlık spektrum (JSON), d = modülleri karşılaştır, p = ağ trafiği, m = tarama modu (kapsama/çeşitleme/odak)");
 }
 
 void loop() {
