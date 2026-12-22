@@ -7,6 +7,7 @@ ESP32 + 4x nRF24L01+ PA+LNA ile 2.4GHz bandını tarayan, sonuçları WiFi üzer
 ## Özellikler
 
 - Canlı spektrum grafiği (bar / çizgi), zaman içinde akan ısı haritası, tepe tutma.
+- **Tarama modu (Kapsama / Çeşitleme):** Kapsama'da modüller bandı bölüşür, tam tarama en hızlıdır. Çeşitleme'de tüm modüller her kanalı birlikte dinler; biri sinyali kaçırsa diğeri yakalar (anten/konum çeşitlemesi). Çeşitleme yavaştır ama kesik/zayıf sinyale daha duyarlıdır; yüzde ölçeği iki modda da aynıdır.
 - nRF24 ile bant doluluğu; ESP32'nin kendi WiFi alıcısıyla çevredeki ağların adı, kanalı, trafiği, cihaz sayısı ve **cihaz üreticisi** (MAC öneki).
 - **Güvenlik tipi ve PMF:** her ağın şifrelemesi (Açık / WPA2 / WPA3 …) ve 802.11w (PMF) durumu (yok / destekli / zorunlu) arayüzde görünür.
 - **WiFi deauth (yalnız yetkili test):** seçilen ağa deauthentication/disassociation çerçevesi gönderir. PMF zorunlu ağlarda etkisizdir ve arayüz bunu önceden belirtir.
@@ -33,6 +34,7 @@ Spektrum tarama tarafı (nRF24) **yalnızca dinler** (`setPALevel(RF24_PA_MIN)`,
 | `chartjs.h` | Chart.js 4.4.0 kaynağı (205 KB). Firmware'e girmez, sadece `chartjs_gz.h` üretmek içindir |
 | `tools/gzip_chartjs.js` | `chartjs_gz.h` dosyasını üretir: `node tools/gzip_chartjs.js` |
 | `tools/test_analysis.js` | Puan, kaynak tahmini ve CSV testleri: `node tools/test_analysis.js` |
+| `tools/test_sweep.c` | Sweep/çeşitleme ve pencere yüzdesi testleri: `gcc tools/test_sweep.c -o t && ./t` |
 | `tools/test_spectra.json` | Testlerin kullandığı, karttan alınmış gerçek spektrum ortalamaları |
 | `README.md` | Bu dosya |
 
@@ -115,7 +117,7 @@ Port için `arduino-cli board list` kullan. Bu bilgisayarda CP2102 sürücüsü 
 
 ### Arayüz
 
-- Bar / Çizgi görünümü, zaman içinde doluluk (ısı haritası), Tepe tut, Durdur (sadece görüntüyü dondurur).
+- Bar / Çizgi görünümü, zaman içinde doluluk (ısı haritası), Tepe tut, Çeşitleme (tarama modu), Durdur (sadece görüntüyü dondurur).
 - Ağ trafiği: çevredeki ağların adı, kanalı, sinyal gücü (dBm), saniyedeki trafik, cihaz sayısı, cihaz üreticisi ve güvenlik tipi (WPA2/WPA3/Açık + PMF durumu). Grafikteki bantlar da ağ adıyla etiketlenir.
 - WiFi deauth kartı (yalnız yetkili test): hedef ağ seçilir, PMF korumalıysa "deauth etkisiz" uyarısı gösterilir. Ayrıntı için "WiFi Deauth" bölümüne bak.
 - Kanal puanı ve 1/6/11 arasından kanal önerisi. "Benim ağım" seçilirse kendi trafiğin puanı düşürmez.
@@ -167,6 +169,7 @@ Davranış:
 | `s` | Anlık spektrumu JSON olarak yazar |
 | `d` | Modül karşılaştırmasını yeniden çalıştırır |
 | `p` | Ağ trafiği tablosunu yazar |
+| `m` | Tarama modunu değiştirir (kapsama ↔ çeşitleme) |
 
 ### WiFi
 

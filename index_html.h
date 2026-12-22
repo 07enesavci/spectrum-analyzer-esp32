@@ -134,6 +134,7 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(<!DOCTYPE html>
     <button id="btnLine" aria-pressed="false">Çizgi</button>
     <button id="btnHeat" aria-pressed="true">Isı haritası</button>
     <button id="btnPeak" aria-pressed="false">Tepe tut</button>
+    <button id="btnMode" aria-pressed="false" title="Kapsama: modüller bandı bölüşür, en hızlı tarama. Çeşitleme: tüm modüller her kanalı birlikte dinler, yavaş ama kesik/zayıf sinyale daha duyarlı.">Çeşitleme</button>
     <button id="btnPause" aria-pressed="false">Durdur</button>
   </div>
 
@@ -886,6 +887,7 @@ function onData(m) {
   $('mods').textContent = (m.modules.length - problems.length) + ' / ' + m.modules.length;
   $('modsNote').textContent = problems.length ? '⚠ ' + problems.join(', ') : 'hepsi çalışıyor';
   $('rate').textContent = m.rate ? num(m.rate) : '—';
+  if (m.scanMode !== undefined) press('btnMode', m.scanMode === 1);  // cihaz durumunu yansıt
   if (!m.scanning || !m.modules.includes(1)) return;
 
   // Kayıt, uyarı ve ortalamalar görüntü dondurulsa da sürer
@@ -935,6 +937,11 @@ $('btnPause').onclick = () => {
   $('btnPause').textContent = paused ? 'Devam et' : 'Durdur';
   press('btnPause', paused);
   renderStatus();
+};
+$('btnMode').onclick = () => {
+  const diversity = $('btnMode').getAttribute('aria-pressed') !== 'true';
+  if (sock && sock.readyState === 1) sock.send('M' + (diversity ? '1' : '0'));
+  press('btnMode', diversity);  // cihaz da onaylar; bir sonraki durum mesajı senkronlar
 };
 
 // ── WebSocket ──

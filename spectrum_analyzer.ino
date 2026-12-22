@@ -118,6 +118,14 @@ uint8_t spectrum[NUM_CHANNELS];  // Kanal başına doluluk, 0-100 %
 
 volatile bool scanning = true;
 volatile bool compareRequested = true;  // Açılışta bir kez çalışır
+
+// Tarama modu: 0 = Kapsama (modüller bandı bölüşür, en hızlı tam tarama),
+// 1 = Çeşitleme (tüm modüller aynı kanalı birlikte dinler; biri kaçırsa diğeri
+// yakalar — anten/konum çeşitlemesi). Çeşitleme yavaştır ama kesik/zayıf sinyale
+// daha duyarlıdır. Yüzde ölçeği iki modda da aynıdır.
+#define SCAN_COVERAGE 0
+#define SCAN_DIVERSITY 1
+volatile uint8_t scanMode = SCAN_COVERAGE;
 volatile uint32_t frameCount = 0;
 volatile bool networksPending = false;  // Ağ listesi istemcilere gönderilecek
 
@@ -222,11 +230,31 @@ void checkRadios() {
   }
 }
 
-// Bandı bir kez baştan sona tarar. Çalışan modüller bandı eşit parçalara böler
-// ve aynı anda dinler, yani bekleme süresi modül sayısıyla çarpılmaz.
-void sweepOnce(RadioModule** active, int n, uint8_t* hits) {
-  const int chunk = (NUM_CHANNELS + n - 1) / n;
+// Bandı bir kez baştan sona tarar.
+// Kapsama modu: çalışan modüller bandı eşit parçalara böler ve aynı anda dinler,
+//   yani bekleme süresi modül sayısıyla çarpılmaz (en hızlı tam tarama).
+// Çeşitleme modu: tüm modüller her kanalı birlikte dinler; modüllerden herhangi
+//   biri sinyali görürse o kanal isabet alır. Tam tarama modül sayısı kadar yavaşlar,
+//   ama yüzde ölçeği aynı kalır (kanal başına en çok 1 isabet/tur, tıpkı kapsama gibi).
+void sweepOnce(RadioModule** active, int n, uint8_t* hits, uint8_t mode) {
+  if (mode == SCAN_DIVERSITY) {
+    for (int ch = 0; ch < NUM_CHANNELS; ch++) {
+      for (int r = 0; r < n; r++) {
+        active[r]->radio.setChannel(ch);
+        digitalWrite(active[r]->cePin, HIGH);
+      }
+      delayMicroseconds(DWELL_US);
+      bool seen = false;
+      for (int r = 0; r < n; r++) {
+        digitalWrite(active[r]->cePin, LOW);  // RPD değeri bu anda kilitlenir
+        if (active[r]->radio.testRPD()) seen = true;  // herhangi bir modül görürse yeter
+      }
+      if (seen) hits[ch]++;
+    }
+    return;
+  }
 
+  const int chunk = (NUM_CHANNELS + n - 1) / n;
   for (int step = 0; step < chunk; step++) {
     for (int r = 0; r < n; r++) {
       int ch = r * chunk + step;
@@ -300,6 +328,7 @@ void scanTask(void*) {
   int slot = 0;
   int filled = 0;
   uint8_t lastMask = 0;
+  uint8_t lastMode = 0xFF;
   uint32_t lastCheck = millis();
 
   while (true) {
@@ -327,8 +356,10 @@ void scanTask(void*) {
         mask |= 1 << i;
       }
     }
-    if (mask != lastMask) {  // Kanal paylaşımı değişti, eski ölçümleri at
+    uint8_t mode = scanMode;  // kare boyunca sabit kalsın
+    if (mask != lastMask || mode != lastMode) {  // Paylaşım ya da mod değişti, eski ölçümleri at
       lastMask = mask;
+      lastMode = mode;
       memset(history, 0, sizeof(history));
       memset(sums, 0, sizeof(sums));
       slot = filled = 0;
@@ -340,7 +371,7 @@ void scanTask(void*) {
 
     uint8_t hits[NUM_CHANNELS] = {0};
     for (int pass = 0; pass < PASSES_PER_FRAME; pass++) {
-      sweepOnce(active, n, hits);
+      sweepOnce(active, n, hits, mode);
       vTaskDelay(1);  // Her turda CPU'yu bırak: loop() ve IDLE görevi çalışsın
     }
     for (int r = 0; r < n; r++) active[r]->radio.flush_rx();
@@ -395,6 +426,8 @@ void onWsEvent(AsyncWebSocket* server, AsyncWebSocketClient* client,
       deauthRequest = 1;
     } else if (data[0] == 'X' && len == 1) {
       deauthRequest = 2;  // deauth durdur
+    } else if (data[0] == 'M' && len == 2 && (data[1] == '0' || data[1] == '1')) {
+      scanMode = data[1] - '0';  // tarama modu: 0 kapsama, 1 çeşitleme
     }
   }
 }
@@ -413,6 +446,7 @@ size_t buildJson(char* buffer, size_t size, float rate) {
   doc["scanning"] = (bool)scanning;
   doc["rate"] = roundf(rate * 10) / 10;
   doc["apChannel"] = homeChannel;  // WiFi.channel() ziyaret sırasında başka kanalı gösterir
+  doc["scanMode"] = scanMode;      // 0 kapsama, 1 çeşitleme
   doc["deauthRunning"] = (bool)deauthRunning;
   if (deauthRunning) {
     doc["deauthPackets"] = deauthPackets;
@@ -1218,7 +1252,7 @@ void setup() {
 
   mainTask = xTaskGetCurrentTaskHandle();
   xTaskCreatePinnedToCore(scanTask, "scan", 4096, NULL, 1, NULL, 1);
-  Serial.println("Tarama başladı. Seri komutlar: s = anlık spektrum (JSON), d = modülleri karşılaştır, p = ağ trafiği");
+  Serial.println("Tarama başladı. Seri komutlar: s = anlık spektrum (JSON), d = modülleri karşılaştır, p = ağ trafiği, m = tarama modu (kapsama/çeşitleme)");
 }
 
 void loop() {
@@ -1279,6 +1313,9 @@ void loop() {
       printTraffic();
     } else if (command == 'd') {
       compareRequested = true;
+    } else if (command == 'm') {
+      scanMode = scanMode == SCAN_COVERAGE ? SCAN_DIVERSITY : SCAN_COVERAGE;
+      Serial.printf("Tarama modu: %s\n", scanMode == SCAN_DIVERSITY ? "çeşitleme" : "kapsama");
     }
   }
 }
