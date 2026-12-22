@@ -134,7 +134,7 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(<!DOCTYPE html>
     <button id="btnLine" aria-pressed="false">Çizgi</button>
     <button id="btnHeat" aria-pressed="true">Isı haritası</button>
     <button id="btnPeak" aria-pressed="false">Tepe tut</button>
-    <button id="btnMode" aria-pressed="false" title="Kapsama: modüller bandı bölüşür, en hızlı tarama. Çeşitleme: tüm modüller her kanalı birlikte dinler, yavaş ama kesik/zayıf sinyale daha duyarlı.">Çeşitleme</button>
+    <button id="btnMode" aria-pressed="false" title="Tarama modu (tıkla: sıradaki). Kapsama: modüller bandı bölüşür, en hızlı. Çeşitleme: tüm modüller her kanalı birlikte dinler, duyarlı. Odak: en yoğun kanallara kamp kurar.">Mod: Kapsama</button>
     <button id="btnPause" aria-pressed="false">Durdur</button>
   </div>
 
@@ -871,6 +871,8 @@ function renderStatus() {
 }
 
 let lastFrameAt = 0, lastAnalysisAt = 0;
+const MODE_NAMES = ['Kapsama', 'Çeşitleme', 'Odak'];
+let curMode = 0;
 function onData(m) {
   lastMsgAt = Date.now();
   if (m.networks) {
@@ -887,7 +889,13 @@ function onData(m) {
   $('mods').textContent = (m.modules.length - problems.length) + ' / ' + m.modules.length;
   $('modsNote').textContent = problems.length ? '⚠ ' + problems.join(', ') : 'hepsi çalışıyor';
   $('rate').textContent = m.rate ? num(m.rate) : '—';
-  if (m.scanMode !== undefined) press('btnMode', m.scanMode === 1);  // cihaz durumunu yansıt
+  if (m.scanMode !== undefined) {  // cihaz durumunu yansıt
+    curMode = m.scanMode;
+    let label = 'Mod: ' + (MODE_NAMES[m.scanMode] || '?');
+    if (m.scanMode === 2) label += ' (' + (m.camp && m.camp.length ? m.camp.map(c => 2400 + c).join(', ') + ' MHz' : 'boş') + ')';
+    $('btnMode').textContent = label;
+    press('btnMode', m.scanMode !== 0);
+  }
   if (!m.scanning || !m.modules.includes(1)) return;
 
   // Kayıt, uyarı ve ortalamalar görüntü dondurulsa da sürer
@@ -939,9 +947,11 @@ $('btnPause').onclick = () => {
   renderStatus();
 };
 $('btnMode').onclick = () => {
-  const diversity = $('btnMode').getAttribute('aria-pressed') !== 'true';
-  if (sock && sock.readyState === 1) sock.send('M' + (diversity ? '1' : '0'));
-  press('btnMode', diversity);  // cihaz da onaylar; bir sonraki durum mesajı senkronlar
+  const next = (curMode + 1) % 3;  // kapsama → çeşitleme → odak → kapsama
+  if (sock && sock.readyState === 1) sock.send('M' + next);
+  curMode = next;
+  $('btnMode').textContent = 'Mod: ' + MODE_NAMES[next];
+  press('btnMode', next !== 0);  // cihaz da onaylar; durum mesajı senkronlar
 };
 
 // ── WebSocket ──

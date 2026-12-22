@@ -121,11 +121,19 @@ volatile bool compareRequested = true;  // Açılışta bir kez çalışır
 
 // Tarama modu: 0 = Kapsama (modüller bandı bölüşür, en hızlı tam tarama),
 // 1 = Çeşitleme (tüm modüller aynı kanalı birlikte dinler; biri kaçırsa diğeri
-// yakalar — anten/konum çeşitlemesi). Çeşitleme yavaştır ama kesik/zayıf sinyale
-// daha duyarlıdır. Yüzde ölçeği iki modda da aynıdır.
+// yakalar — anten/konum çeşitlemesi; yavaş ama kesik/zayıf sinyale duyarlı),
+// 2 = Odak (moda girildiğinde en yoğun kanallar seçilir; her modül birine kamp
+// kurup sürekli örnekler — kamp kanallarında yüksek zaman çözünürlüğü, diğer
+// kanallar görünmez). Yüzde ölçeği üç modda da aynıdır.
 #define SCAN_COVERAGE 0
 #define SCAN_DIVERSITY 1
+#define SCAN_FOCUS 2
 volatile uint8_t scanMode = SCAN_COVERAGE;
+
+// Odak modunda kamp kurulan kanallar (moda girişte seçilir). scanTask yazar,
+// loop() (buildJson) okur; yalnız gösterim, sıkı kilit gerektirmez.
+uint8_t campChannels[NUM_RADIOS];
+volatile int campCount = 0;
 volatile uint32_t frameCount = 0;
 volatile bool networksPending = false;  // Ağ listesi istemcilere gönderilecek
 
@@ -230,6 +238,26 @@ void checkRadios() {
   }
 }
 
+// En yoğun n kanalı (doluluk büyükten küçüğe) out'a yazar; beraberlikte küçük
+// indeks önce. Boş (doluluk 0) kanalı kampa almaz. Dönen: yazılan kanal sayısı.
+int pickBusiest(const uint8_t* occ, int n, uint8_t* out) {
+  if (n > NUM_CHANNELS) n = NUM_CHANNELS;
+  bool used[NUM_CHANNELS];
+  memset(used, 0, sizeof(used));
+  int count = 0;
+  for (int k = 0; k < n; k++) {
+    int best = -1;
+    for (int ch = 0; ch < NUM_CHANNELS; ch++) {
+      if (used[ch]) continue;
+      if (best < 0 || occ[ch] > occ[best]) best = ch;  // strict: beraberlikte küçük indeks kalır
+    }
+    if (best < 0 || occ[best] == 0) break;  // boş kanala kamp kurma
+    used[best] = true;
+    out[count++] = best;
+  }
+  return count;
+}
+
 // Bandı bir kez baştan sona tarar.
 // Kapsama modu: çalışan modüller bandı eşit parçalara böler ve aynı anda dinler,
 //   yani bekleme süresi modül sayısıyla çarpılmaz (en hızlı tam tarama).
@@ -237,6 +265,19 @@ void checkRadios() {
 //   biri sinyali görürse o kanal isabet alır. Tam tarama modül sayısı kadar yavaşlar,
 //   ama yüzde ölçeği aynı kalır (kanal başına en çok 1 isabet/tur, tıpkı kapsama gibi).
 void sweepOnce(RadioModule** active, int n, uint8_t* hits, uint8_t mode) {
+  if (mode == SCAN_FOCUS) {
+    // Her modül bir kamp kanalını örnekler (kapsama ile aynı desen, sabit kanal).
+    for (int r = 0; r < n && r < campCount; r++) {
+      active[r]->radio.setChannel(campChannels[r]);
+      digitalWrite(active[r]->cePin, HIGH);
+    }
+    delayMicroseconds(DWELL_US);
+    for (int r = 0; r < n && r < campCount; r++) {
+      digitalWrite(active[r]->cePin, LOW);  // RPD değeri bu anda kilitlenir
+      if (active[r]->radio.testRPD()) hits[campChannels[r]]++;
+    }
+    return;
+  }
   if (mode == SCAN_DIVERSITY) {
     for (int ch = 0; ch < NUM_CHANNELS; ch++) {
       for (int r = 0; r < n; r++) {
@@ -363,6 +404,14 @@ void scanTask(void*) {
       memset(history, 0, sizeof(history));
       memset(sums, 0, sizeof(sums));
       slot = filled = 0;
+      if (mode == SCAN_FOCUS) {
+        // Kamp kanallarını moda girişteki (önceki tam-bant) doluluktan seç
+        uint8_t snap[NUM_CHANNELS];
+        portENTER_CRITICAL(&spectrumMux);
+        memcpy(snap, spectrum, sizeof(snap));
+        portEXIT_CRITICAL(&spectrumMux);
+        campCount = pickBusiest(snap, n, campChannels);
+      }
     }
     if (n == 0) {
       vTaskDelay(pdMS_TO_TICKS(200));
@@ -426,8 +475,8 @@ void onWsEvent(AsyncWebSocket* server, AsyncWebSocketClient* client,
       deauthRequest = 1;
     } else if (data[0] == 'X' && len == 1) {
       deauthRequest = 2;  // deauth durdur
-    } else if (data[0] == 'M' && len == 2 && (data[1] == '0' || data[1] == '1')) {
-      scanMode = data[1] - '0';  // tarama modu: 0 kapsama, 1 çeşitleme
+    } else if (data[0] == 'M' && len == 2 && data[1] >= '0' && data[1] <= '2') {
+      scanMode = data[1] - '0';  // tarama modu: 0 kapsama, 1 çeşitleme, 2 odak
     }
   }
 }
@@ -446,7 +495,11 @@ size_t buildJson(char* buffer, size_t size, float rate) {
   doc["scanning"] = (bool)scanning;
   doc["rate"] = roundf(rate * 10) / 10;
   doc["apChannel"] = homeChannel;  // WiFi.channel() ziyaret sırasında başka kanalı gösterir
-  doc["scanMode"] = scanMode;      // 0 kapsama, 1 çeşitleme
+  doc["scanMode"] = scanMode;      // 0 kapsama, 1 çeşitleme, 2 odak
+  if (scanMode == SCAN_FOCUS) {
+    JsonArray c = doc["camp"].to<JsonArray>();
+    for (int i = 0; i < campCount; i++) c.add(campChannels[i]);
+  }
   doc["deauthRunning"] = (bool)deauthRunning;
   if (deauthRunning) {
     doc["deauthPackets"] = deauthPackets;
@@ -1314,8 +1367,9 @@ void loop() {
     } else if (command == 'd') {
       compareRequested = true;
     } else if (command == 'm') {
-      scanMode = scanMode == SCAN_COVERAGE ? SCAN_DIVERSITY : SCAN_COVERAGE;
-      Serial.printf("Tarama modu: %s\n", scanMode == SCAN_DIVERSITY ? "çeşitleme" : "kapsama");
+      scanMode = (scanMode + 1) % 3;  // kapsama → çeşitleme → odak → kapsama
+      const char* names[] = {"kapsama", "çeşitleme", "odak"};
+      Serial.printf("Tarama modu: %s\n", names[scanMode]);
     }
   }
 }
