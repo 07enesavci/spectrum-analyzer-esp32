@@ -1,4 +1,6 @@
 # 2.4GHz Spektrum Analizörü
+[![Release](https://img.shields.io/github/v/release/07enesavci/spectrum-analyzer-esp32?sort=semver)](https://github.com/07enesavci/spectrum-analyzer-esp32/releases)
+[![License: MIT](https://img.shields.io/github/license/07enesavci/spectrum-analyzer-esp32)](LICENSE)
 
 ESP32 + 4x nRF24L01+ PA+LNA ile 2.4GHz bandını tarayan, sonuçları WiFi üzerinden tarayıcıda canlı grafik olarak gösteren bir araç. Amaç: ortamdaki RF doluluğunu görmek (ağ planlama, kanal seçimi).
 
