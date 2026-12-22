@@ -120,6 +120,16 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(<!DOCTYPE html>
       <p class="note after">Trafik, ağları karşılaştırmak için bir göstergedir; paketlerin tam adedi değildir. Cihaz, son 5 dakikada paketi duyulan cihaz sayısıdır; sessiz kalan sayılmaz.</p>
     </section>
 
+    <section class="card" id="deauthCard">
+      <div class="head"><h2>Ağ kesme (deauth)</h2><span class="note">yalnız kendi test ağında</span></div>
+      <div class="controls">
+        <label>Hedef <select id="deauthTarget"></select></label>
+        <button id="btnDeauth" aria-pressed="false">Kesmeyi başlat</button>
+      </div>
+      <p class="note after" id="deauthStat">Durdu.</p>
+      <p class="note after">Seçilen ağa deauthentication çerçevesi gönderir ve o ağa bağlı cihazların bağlantısını düşürür. En fazla 45 saniye sürer ve kendiliğinden durur. Cihaz kendi AP'sini hedef kanala taşır; bu sayfa kısa süre düşer, aynı ağa yeni kanaldan kendiliğinden döner, "durdur" komutu çalışmaya devam eder. 802.11w (PMF) korumalı ağlarda hedef cihaz düşmeyebilir; bu, ağın güvenlik özelliğidir. Yalnızca sahibi olduğun ya da yazılı izinli ağlarda kullan; izinsiz kullanım suçtur.</p>
+    </section>
+
     <section class="card">
       <div class="head"><h2>Kanal puanı</h2><label class="note">Benim ağım: <select id="mine"></select></label></div>
       <table><thead><tr><th>Kanal</th><th>Doluluk</th><th></th><th class="num">Ağ</th><th class="num">Trafik</th><th class="num">Puan</th></tr></thead><tbody id="wifi"></tbody></table>
@@ -290,6 +300,18 @@ const OUI = {
   "0017fa":"Microsoft","281878":"Microsoft","7c1e52":"Microsoft","001422":"Dell","180373":"Dell","b8ca3a":"Dell",
   "001f33":"Netgear","204e7f":"Netgear","000c43":"Ralink/Realtek","00e04c":"Realtek"
 };
+// wifi_auth_mode_t kodunu okunur etikete çevirir
+function secName(c) {
+  return ['Açık','WEP','WPA','WPA2','WPA/WPA2','WPA2-Ent','WPA3','WPA2/WPA3','WAPI','OWE','WPA3-Ent'][c] ?? '?';
+}
+// Şifreleme + PMF etiketi. pmf: 0 yok, 1 destekli, 2 zorunlu
+function secLabel(n) {
+  return secName(n.sec) + (n.pmf === 2 ? ' + PMF zorunlu' : n.pmf === 1 ? ' + PMF destekli' : '');
+}
+// Deauth bu ağlarda etkisizdir: PMF zorunlu, ya da modu zaten PMF gerektiriyor
+// (WPA3-PSK=6, OWE=9, WPA3-Ent-192=10)
+function deauthProof(n) { return n.pmf === 2 || n.sec === 6 || n.sec === 9 || n.sec === 10; }
+
 // vendors: [[ouiHex, adet], ...], rand: rastgele MAC sayısı. Kısa özet döndürür.
 function vendorSummary(vendors, rand) {
   const byName = new Map();
@@ -504,11 +526,13 @@ function renderNetworks() {
     if (netRows.length) $('nets').replaceChildren(...netRows.map(r => r.tr));
     else $('nets').innerHTML = '<tr><td colspan="4" class="note">Ağ bulunamadı</td></tr>';
     renderMine();
+    renderDeauthTargets();
   }
   const max = Math.max(1, ...networks.map(n => n.pps));
   networks.forEach((n, i) => {
     const r = netRows[i];
-    r.sub.textContent = 'kanal ' + n.ch + ' · ' + n.rssi + ' dBm';
+    r.sub.textContent = 'kanal ' + n.ch + ' · ' + n.rssi + ' dBm · ' + secLabel(n)
+      + (deauthProof(n) ? ' · deauth etkisiz' : '');
     r.vend.textContent = vendorSummary(n.vendors, n.rand);
     r.fill.style.width = n.pps/max*100 + '%';
     r.cells[0].textContent = num(n.pps);
@@ -527,6 +551,38 @@ function renderMine() {
 }
 $('mine').onchange = () => { mine = $('mine').value; save('mine', mine); recommended = 0; renderAnalysis(); };
 $('mine').onblur = renderMine;
+
+// ── Ağ kesme (deauth) ──
+let deauthBssid = '';  // çalışan hedef (firmware bildirir), '' = durdu
+function renderDeauthTargets() {
+  const sel = $('deauthTarget');
+  if (document.activeElement === sel) return;  // açık listeyi kullanıcının altından değiştirme
+  const cur = sel.value;
+  sel.replaceChildren(...networks.map(n =>
+    new Option((n.ssid || '(gizli ağ)') + ' · kanal ' + n.ch + ' · ' + secLabel(n)
+      + (deauthProof(n) ? ' (deauth etkisiz)' : ''), n.bssid)));
+  if ([...sel.options].some(o => o.value === cur)) sel.value = cur;
+}
+$('btnDeauth').onclick = () => {
+  if (deauthBssid) { sock.send('X'); return; }
+  const b = $('deauthTarget').value;
+  if (b) sock.send('D' + b);
+};
+function renderDeauth(m) {
+  deauthBssid = m.deauthRunning ? (m.deauthBssid || '') : '';
+  const on = !!deauthBssid;
+  press('btnDeauth', on);
+  $('btnDeauth').textContent = on ? 'Kesmeyi durdur' : 'Kesmeyi başlat';
+  if (on) {
+    const net = networks.find(n => n.bssid === deauthBssid);
+    const name = net ? (net.ssid || '(gizli ağ)') : deauthBssid;
+    $('deauthStat').textContent = 'Kesiliyor: ' + name + ' · kanal ' + m.deauthChannel
+      + ' · ' + m.deauthPackets + ' paket (' + (m.deauthPps || 0) + '/sn) · '
+      + (m.deauthTargets || 0) + ' unicast hedef · ' + m.deauthSeconds + ' / 45 sn';
+  } else {
+    $('deauthStat').textContent = 'Durdu.';
+  }
+}
 
 const wifiRows = Array.from({length:13}, (_, i) => {
   const tr = document.createElement('tr');
@@ -784,6 +840,7 @@ function onData(m) {
   }
   last = m;
   renderStatus();
+  renderDeauth(m);
   // 0 = SPI yanıtı yok, 1 = çalışıyor, 2 = sağır
   const problems = m.modules.map((s, i) => s === 1 ? '' : 'modül ' + (i + 1) + (s === 2 ? ' sinyal almıyor' : ' yanıt vermiyor')).filter(Boolean);
   $('mods').textContent = (m.modules.length - problems.length) + ' / ' + m.modules.length;

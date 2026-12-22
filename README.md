@@ -8,6 +8,8 @@ ESP32 + 4x nRF24L01+ PA+LNA ile 2.4GHz bandını tarayan, sonuçları WiFi üzer
 
 - Canlı spektrum grafiği (bar / çizgi), zaman içinde akan ısı haritası, tepe tutma.
 - nRF24 ile bant doluluğu; ESP32'nin kendi WiFi alıcısıyla çevredeki ağların adı, kanalı, trafiği, cihaz sayısı ve **cihaz üreticisi** (MAC öneki).
+- **Güvenlik tipi ve PMF:** her ağın şifrelemesi (Açık / WPA2 / WPA3 …) ve 802.11w (PMF) durumu (yok / destekli / zorunlu) arayüzde görünür.
+- **WiFi deauth (yalnız yetkili test):** seçilen ağa deauthentication/disassociation çerçevesi gönderir. PMF zorunlu ağlarda etkisizdir ve arayüz bunu önceden belirtir.
 - **Kanal puanı:** doluluk, trafik ve ağ gücünü birleştirip 1/6/11 arasından en iyi kanalı önerir.
 - **Sinyal kaynağı tahmini:** WiFi, Bluetooth, Bluetooth LE, mikrodalga/bilinmeyen geniş bant.
 - **Kayıt + CSV indirme** (spektrum ve ağ trafiği), Türkçe Excel uyumlu.
@@ -17,7 +19,9 @@ ESP32 + 4x nRF24L01+ PA+LNA ile 2.4GHz bandını tarayan, sonuçları WiFi üzer
 
 ## Sorumlu kullanım
 
-Bu cihaz **yalnızca dinler** (`setPALevel(RF24_PA_MIN)`, promiscuous RX); 2.4GHz'de hiçbir sinyal yaymaz, paket göndermez. Yakalanan WiFi paketlerinin yalnızca başlık alanları (BSSID, uzunluk, tür) okunur; içerik ve tam cihaz adresleri saklanmaz. Cihaz sayısı için adresin her açılışta değişen tuzlu özeti, üretici tahmini için yalnızca ilk 3 baytı (OUI, üretici öneki) RAM'de tutulur; OUI milyonlarca cihazın paylaştığı bir önektir, kişiyi tanımlamaz. Ağ engelleme / deauth gibi saldırı işlevi **bilinçli olarak yoktur ve eklenmeyecektir.** Başkasının ağına ait trafiği kaydetmek veya engellemek hukuka aykırıdır.
+Spektrum tarama tarafı (nRF24) **yalnızca dinler** (`setPALevel(RF24_PA_MIN)`, promiscuous RX); 2.4GHz'de hiçbir sinyal yaymaz. Yakalanan WiFi paketlerinin yalnızca başlık alanları (BSSID, uzunluk, tür) okunur; içerik ve tam cihaz adresleri saklanmaz. Cihaz sayısı için adresin her açılışta değişen tuzlu özeti, üretici tahmini için yalnızca ilk 3 baytı (OUI, üretici öneki) RAM'de tutulur; OUI milyonlarca cihazın paylaştığı bir önektir, kişiyi tanımlamaz.
+
+**WiFi deauth özelliği aktiftir ve yalnızca yetkili test içindir.** Bu özellik, bitirme projesi kapsamında danışman onayıyla, kablosuz güvenlik savunmasını (WPA3/PMF'nin deauth'u nasıl engellediğini) göstermek için eklenmiştir. ESP32'nin WiFi radyosuyla deauthentication/disassociation çerçevesi gönderir. Başkasının ağına izinsiz deauth göndermek Türkiye'de suçtur (TCK bilişim suçları; 5809 sayılı kanun). Yalnızca sahibi olduğun ya da yazılı izinli bir ağda, tercihen izole bir ortamda kullan. İzinsiz kullanımın tüm sorumluluğu kullanıcıya aittir.
 
 ## Dosyalar
 
@@ -97,7 +101,7 @@ Port için `arduino-cli board list` kullan. Bu bilgisayarda CP2102 sürücüsü 
 5. **Web:** `/` arayüzü, `/chart.js` gömülü Chart.js'i verir. Tarayıcı `/ws` üzerinden şu JSON'u alır:
    `{"scanning":true,"rate":6.6,"apChannel":1,"modules":[1,2,1,1],"spectrum":[...126 değer...]}`
    (`modules`: 0 = SPI yanıtı yok, 1 = çalışıyor, 2 = sağır)
-6. **Ağ trafiği (`onPacket`, `updateNetworks`):** ESP32'nin kendi WiFi alıcısı monitor (promiscuous) modda çevredeki paketleri dinler ve her paketi BSSID'sine göre bir ağa yazar. Başka kanallara 120 ms'lik pasif taramalarla gidip döner, böylece bağlı telefon kopmaz. Tarayıcıya `{"networks":[{"ssid":"...","ch":1,"rssi":-50,"pps":85.2,"beacons":9.8,"total":1200,"clients":2,"vendors":[["240ac4",1]],"rand":1}]}` olarak gider (`vendors`: `[[OUI_hex, adet], ...]`, `rand`: rastgele MAC sayısı). Paket içeriği saklanmaz. Cihaz sayısı için adresin kendisi değil, her açılışta değişen tuzlu özeti; üretici için yalnızca ilk 3 bayt (OUI) RAM'de tutulur.
+6. **Ağ trafiği (`onPacket`, `updateNetworks`):** ESP32'nin kendi WiFi alıcısı monitor (promiscuous) modda çevredeki paketleri dinler ve her paketi BSSID'sine göre bir ağa yazar. Başka kanallara 120 ms'lik pasif taramalarla gidip döner, böylece bağlı telefon kopmaz. Tarayıcıya `{"networks":[{"ssid":"...","ch":1,"rssi":-50,"sec":3,"pmf":2,"pps":85.2,"beacons":9.8,"total":1200,"clients":2,"vendors":[["240ac4",1]],"rand":1}]}` olarak gider (`sec`: `wifi_auth_mode_t` kodu — 0 açık, 3 WPA2, 6 WPA3, 7 WPA2/WPA3; `pmf`: 802.11w durumu — 0 yok, 1 destekli, 2 zorunlu; `vendors`: `[[OUI_hex, adet], ...]`, `rand`: rastgele MAC sayısı). Paket içeriği saklanmaz. Cihaz sayısı için adresin kendisi değil, her açılışta değişen tuzlu özeti; üretici için yalnızca ilk 3 bayt (OUI) RAM'de tutulur.
 7. **24 saatlik geçmiş (`recordHistory`):** 13 WiFi kanalının doluluğu 15 dakikalık ortalamalarla kartta tutulur (96 kayıt) ve flash'a (NVS) yazılır. ESP32'nin saati yoktur; sayfa açılınca tarayıcı `T<unix zamanı>` mesajıyla saati gönderir. O ana kadarki kayıtlar gerçek zamana taşınır. Sayfa `/history` adresinden okur.
 8. **Sağlık kontrolü:** 2 saniyede bir. Kopan modülün kanalları diğerlerine dağıtılır, geri gelen modül yeniden ayarlanır.
 
@@ -112,7 +116,8 @@ Port için `arduino-cli board list` kullan. Bu bilgisayarda CP2102 sürücüsü 
 ### Arayüz
 
 - Bar / Çizgi görünümü, zaman içinde doluluk (ısı haritası), Tepe tut, Durdur (sadece görüntüyü dondurur).
-- Ağ trafiği: çevredeki ağların adı, kanalı, sinyal gücü (dBm), saniyedeki trafik, cihaz sayısı ve cihaz üreticisi. Grafikteki bantlar da ağ adıyla etiketlenir.
+- Ağ trafiği: çevredeki ağların adı, kanalı, sinyal gücü (dBm), saniyedeki trafik, cihaz sayısı, cihaz üreticisi ve güvenlik tipi (WPA2/WPA3/Açık + PMF durumu). Grafikteki bantlar da ağ adıyla etiketlenir.
+- WiFi deauth kartı (yalnız yetkili test): hedef ağ seçilir, PMF korumalıysa "deauth etkisiz" uyarısı gösterilir. Ayrıntı için "WiFi Deauth" bölümüne bak.
 - Kanal puanı ve 1/6/11 arasından kanal önerisi. "Benim ağım" seçilirse kendi trafiğin puanı düşürmez.
 - Sinyal kaynağı tahmini: WiFi, Bluetooth, Bluetooth LE, mikrodalga/bilinmeyen geniş bant.
 - Kayıt ve CSV indirme (spektrum: saniyede bir satır; ağ trafiği: 2 saniyede bir). En fazla 4 saat.
@@ -141,6 +146,19 @@ Ağırlıklar deneyimle seçilmiştir, bir standarda dayanmaz. Öneri, yenisi en
 | Mikrodalga / bilinmeyen | Bilinen ağ olmayan yerde ≥ 9 MHz kesintisiz ≥ %12 | Sadece yapay veri; gerçek mikrodalgayla denenmedi |
 
 Eşikler tek bir ortamda ölçülmüştür. Başka bir yerde yeniden ayarlamak gerekebilir.
+
+### WiFi Deauth (yetkili test)
+
+Seçilen ağa deauthentication (0xC0) ve disassociation (0xA0) yönetim çerçevesi gönderir; amaç o ağa bağlı cihazların bağlantısını düşürmektir. ESP32'nin tek WiFi radyosu kullanılır (nRF24 modülleri bu işe karışmaz; deauth 802.11'dir, nRF24 o protokolü konuşamaz).
+
+Davranış:
+
+- **Kanal yönetimi:** Saldırı başında ESP32 kendi AP'sini hedef kanala taşır (`WiFi.softAP(..., deauthChannel)`). Dashboard kısa süre düşer, aynı SSID'ye yeni kanaldan kendiliğinden döner; böylece "durdur" komutu çalışmaya devam eder. Bitince AP `AP_CHANNEL`'a geri döner.
+- **Hedef toplama:** Saldırıdan önce 1,5 saniye yalnız dinler ve hedef ağın istemcilerinin gerçek MAC'lerini toplar (`DEAUTH_MAX_TARGETS` = 24). Modern cihazlar broadcast deauth'u çoğu zaman yok sayar; unicast çerçeve için gerçek MAC gerekir. Cihaz bu pencerede hiç paket yollamazsa (boştaysa) yakalanmaz.
+- **Gönderim:** Her turda broadcast + yakalanan her istemciye iki yönde (AP→istemci, istemci→AP), hem deauth hem disassoc, `DEAUTH_BURST` = 16 tekrar. Reason kodu her turda değişir (1, 2, 4, 6, 7, 8).
+- **Süre:** En fazla `DEAUTH_DURATION_MS` = 45 saniye, sonra kendiliğinden durur.
+
+**PMF (802.11w) sınırı:** PMF yönetim çerçevelerine bütünlük koruması (MIC) ekler; sahte deauth MIC'siz olduğu için alıcı eler. Dolayısıyla bu özellik **PMF zorunlu ağlarda (WPA3-PSK, OWE ve PMF'yi zorunlu kılan WPA2 ağları) etkisizdir.** Arayüz, her ağın `pmf` durumunu beacon'ın RSN Capabilities alanından okur ve deauth etkisiz olacaksa hedef listesinde "deauth etkisiz" diye önceden belirtir. Bir WPA2 ağında cihaz düşmüyorsa en olası sebep WPA2 üzerinde açık olan PMF'dir; doğru savunma budur, araç hatası değildir.
 
 ### Seri Komutlar (115200 baud)
 
